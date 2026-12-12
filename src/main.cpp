@@ -29,6 +29,7 @@ struct State {
 
     int clicks = 0;
     int tracked = 0;
+    int dbgBtn = 0, dbgInStep = 0, dbgNoDeath = 0, dbgLastSteps = -1, dbgHooks = 0;
     std::array<int, 8> counts{};
     CCNode* ui = nullptr;
     CCLabelBMFont* status = nullptr;
@@ -80,7 +81,9 @@ void updateUI() {
     }
     if (g.status) {
         bool dbg = Mod::get()->getSettingValue<bool>("debug");
-        g.status->setString(dbg ? fmt::format("tracked {}/{}", g.tracked, g.clicks).c_str() : "");
+        (void)dbg;
+        g.status->setString(fmt::format("btn {} inStep {} noDeath {} last {} tracked {}/{} step {}",
+            g.dbgBtn, g.dbgInStep, g.dbgNoDeath, g.dbgLastSteps, g.tracked, g.clicks, g.dbgHooks).c_str());
     }
 }
 
@@ -110,7 +113,7 @@ void buildUI(PlayLayer* pl) {
         g.labels[i] = lbl;
     }
     g.status = CCLabelBMFont::create("", "bigFont.fnt");
-    g.status->setScale(scale * 0.55f);
+    g.status->setScale(scale * 0.7f);
     g.status->setColor({150, 150, 150});
     g.status->setOpacity(opacity);
     g.status->setAnchorPoint({right ? 1.f : 0.f, 0.5f});
@@ -203,6 +206,11 @@ class $modify(FWCBase, GJBaseGameLayer) {
 
     void handleButton(bool down, int button, bool isPlayer1) {
         auto pl = PlayLayer::get();
+        if (down && !g.simulating && pl && static_cast<GJBaseGameLayer*>(pl) == this) {
+            g.dbgBtn++;
+            if (g.inStep) g.dbgInStep++;
+            updateUI();
+        }
         bool analyze = down && button == 1 && isPlayer1 && !g.simulating && !g.inStep && pl &&
                        static_cast<GJBaseGameLayer*>(pl) == this && m_player1 && !m_player1->m_isDead &&
                        Mod::get()->getSettingValue<bool>("analysis");
@@ -212,6 +220,8 @@ class $modify(FWCBase, GJBaseGameLayer) {
         if (analyze) {
             pos = m_player1->getPosition();
             int steps = this->measureSteps(pl);
+            g.dbgLastSteps = steps;
+            if (steps == 0) g.dbgNoDeath++;
             v = static_cast<float>(steps) * framesPerStep();
         }
 
@@ -232,7 +242,7 @@ class $modify(FWCBase, GJBaseGameLayer) {
     }
 
     void processCommands(float dt, bool isHalfTick, bool isLastTick) {
-        if (!g.simulating && !isHalfTick) g.dt = dt;
+        if (!g.simulating && !isHalfTick) { g.dt = dt; g.dbgHooks++; }
         g.inStep = !g.simulating;
         GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
         g.inStep = false;
