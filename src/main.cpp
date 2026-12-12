@@ -29,6 +29,9 @@ struct State {
 
     int clicks = 0;
     int tracked = 0;
+    bool pendFlag = false;
+    CheckpointObject* pendCp = nullptr;
+    CCPoint pendPos = {0, 0};
     int dbgBtn = 0, dbgInStep = 0, dbgNoDeath = 0, dbgLastSteps = -1, dbgHooks = 0;
     std::array<int, 8> counts{};
     CCNode* ui = nullptr;
@@ -175,12 +178,10 @@ void playWindowSound(int w) {
 // ---------------------------------------------------------------------------
 
 class $modify(FWCBase, GJBaseGameLayer) {
-    // Physics steps until death if the player does nothing; 0 = no death within MAX_WINDOW frames.
-    int measureSteps(PlayLayer* pl) {
-        CheckpointObject* live = pl->createCheckpoint();
-        if (!live) return 0;
-        live->retain();
-
+    // Physics steps until death if the player does nothing, starting from `start`
+    // (the state right before the click); 0 = no death within MAX_WINDOW frames.
+    // `live` is the current state, restored afterwards.
+    int measureSteps(PlayLayer* pl, CheckpointObject* start, CheckpointObject* live) {
         int maxSteps = static_cast<int>(std::ceil(MAX_WINDOW / framesPerStep())) + 1;
         int steps = 0;
         bool died = false;
@@ -188,6 +189,7 @@ class $modify(FWCBase, GJBaseGameLayer) {
         g.simulating = true;
         g.simDied = false;
         g.simDone = false;
+        pl->loadFromCheckpoint(start);
         for (int k = 0; k < maxSteps; k++) {
             GJBaseGameLayer::processCommands(g.dt, false, true);
             steps = k + 1;
@@ -200,58 +202,81 @@ class $modify(FWCBase, GJBaseGameLayer) {
         g.simulating = false;
 
         pl->loadFromCheckpoint(live);
-        live->release();
         return died ? steps : 0;
     }
 
+    // Called while the game processes the click (inside a physics step): only remember
+    // the state right before the click. The measurement runs when the step is over.
     void handleButton(bool down, int button, bool isPlayer1) {
         auto pl = PlayLayer::get();
         if (down && !g.simulating && pl && static_cast<GJBaseGameLayer*>(pl) == this) {
             g.dbgBtn++;
             if (g.inStep) g.dbgInStep++;
-            updateUI();
-        }
-        bool analyze = down && button == 1 && isPlayer1 && !g.simulating && !g.inStep && pl &&
-                       static_cast<GJBaseGameLayer*>(pl) == this && m_player1 && !m_player1->m_isDead &&
-                       Mod::get()->getSettingValue<bool>("analysis");
-
-        float v = 0.f;
-        CCPoint pos = {0, 0};
-        if (analyze) {
-            pos = m_player1->getPosition();
-            int steps = this->measureSteps(pl);
-            g.dbgLastSteps = steps;
-            if (steps == 0) g.dbgNoDeath++;
-            v = static_cast<float>(steps) * framesPerStep();
-        }
-
-        GJBaseGameLayer::handleButton(down, button, isPlayer1);
-
-        if (analyze) {
-            g.clicks++;
-            if (v > 0.f && v <= static_cast<float>(MAX_WINDOW)) {
-                g.tracked++;
-                g.counts[bucketOf(v)]++;
-                if (Mod::get()->getSettingValue<bool>("markers")) showMarker(pl, pos, v);
-                if (Mod::get()->getSettingValue<bool>("sound")) {
-                    playWindowSound(std::clamp(static_cast<int>(std::ceil(v)), 1, MAX_WINDOW));
+            if (button == 1 && isPlayer1 && m_player1 && !m_player1->m_isDead && !g.pendFlag &&
+                Mod::get()->getSettingValue<bool>("analysis")) {
+                if (g.pendCp) {
+                    g.pendCp->release();
+                    g.pendCp = nullptr;
+                }
+                g.pendCp = pl->createCheckpoint();
+                if (g.pendCp) {
+                    g.pendCp->retain();
+                    g.pendPos = m_player1->getPosition();
+                    g.pendFlag = true;
                 }
             }
             updateUI();
         }
+        GJBaseGameLayer::handleButton(down, button, isPlayer1);
     }
 
     void processCommands(float dt, bool isHalfTick, bool isLastTick) {
-        if (!g.simulating && !isHalfTick) { g.dt = dt; g.dbgHooks++; }
-        g.inStep = !g.simulating;
+        if (g.simulating) {
+            GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
+            return;
+        }
+        if (!isHalfTick) { g.dt = dt; g.dbgHooks++; }
+        g.inStep = true;
         GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
         g.inStep = false;
+
+        auto pl = PlayLayer::get();
+        if (g.pendFlag && pl && static_cast<GJBaseGameLayer*>(pl) == this) {
+            g.pendFlag = false;
+            if (g.pendCp && m_player1 && !m_player1->m_isDead) {
+                CheckpointObject* live = pl->createCheckpoint();
+                if (live) {
+                    live->retain();
+                    int steps = this->measureSteps(pl, g.pendCp, live);
+                    live->release();
+                    float v = static_cast<float>(steps) * framesPerStep();
+                    g.dbgLastSteps = steps;
+                    if (steps == 0) g.dbgNoDeath++;
+                    g.clicks++;
+                    if (v > 0.f && v <= static_cast<float>(MAX_WINDOW)) {
+                        g.tracked++;
+                        g.counts[bucketOf(v)]++;
+                        if (Mod::get()->getSettingValue<bool>("markers")) showMarker(pl, g.pendPos, v);
+                        if (Mod::get()->getSettingValue<bool>("sound")) {
+                            playWindowSound(std::clamp(static_cast<int>(std::ceil(v)), 1, MAX_WINDOW));
+                        }
+                    }
+                    updateUI();
+                }
+            }
+            if (g.pendCp) {
+                g.pendCp->release();
+                g.pendCp = nullptr;
+            }
+        }
     }
 };
 
 class $modify(FWCPlayLayer, PlayLayer) {
     bool init(GJGameLevel* level, bool dontCreateObjects) {
         g.markers.clear();
+        g.pendFlag = false;
+        if (g.pendCp) { g.pendCp->release(); g.pendCp = nullptr; }
         g.counts = {};
         g.clicks = 0;
         g.tracked = 0;
