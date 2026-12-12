@@ -272,13 +272,12 @@ void playWindowSound(int w) {
     auto mod = Mod::get();
     float vol = static_cast<float>(mod->getSettingValue<double>("volume"));
     auto engine = FMODAudioEngine::get();
-    std::filesystem::path path;
+    std::string path;
     if (auto setting = std::static_pointer_cast<FileSettingV3>(mod->getSetting(fmt::format("sound-{}", w)))) {
-        path = setting->getValue();
+        path = setting->getValue().string();
     }
-    std::error_code ec;
-    if (!path.empty() && std::filesystem::exists(path, ec)) {
-        engine->playEffect(path.string(), 1.f, 0.f, vol);
+    if (!path.empty()) {
+        engine->playEffect(path, 1.f, 0.f, vol);
     } else {
         // default pack: one game sound, pitched from deep (1) to high (10)
         engine->playEffect("counter003.ogg", 0.55f + 0.11f * static_cast<float>(w - 1), 0.f, vol);
