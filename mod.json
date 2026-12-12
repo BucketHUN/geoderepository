@@ -7,12 +7,12 @@
 	"name": "Frame Window Counter",
 	"version": "v1.1.0",
 	"developer": "blintoos",
-	"description": "Level-analysis based frame window counter: shows how many frames (1-10) you had to click each jump without dying.",
+	"description": "Frame window counter: for every jump shows how many frames (1-10) you could have clicked without dying. Analyzed when the attempt ends.",
 	"settings": {
 		"sound": {
 			"type": "bool",
 			"name": "Sound",
-			"description": "Play a beep every time a click is counted.",
+			"description": "Play a sound for every analysed jump (10 = highest pitch, 1 = deepest).",
 			"default": true
 		},
 		"markers": {
@@ -42,7 +42,7 @@
 		"reset-on-death": {
 			"type": "bool",
 			"name": "Reset on Death / Restart",
-			"description": "Clear the counters every attempt.",
+			"description": "Start the counters from zero for every attempt (otherwise they add up over attempts).",
 			"default": true
 		},
 		"scale": {
@@ -74,6 +74,212 @@
 			"max": 60.0,
 			"control": {
 				"slider": true
+			}
+		},
+		"analysis": {
+			"type": "bool",
+			"name": "Analyze jumps",
+			"description": "Analyze the jumps when the attempt ends (death / finish). The game pauses for a moment then. Turn off to disable the mod's work completely.",
+			"default": true
+		},
+		"volume": {
+			"type": "float",
+			"name": "Sound volume",
+			"default": 0.8,
+			"min": 0.1,
+			"max": 1.0,
+			"control": {
+				"slider": true
+			}
+		},
+		"sound-1": {
+			"type": "file",
+			"name": "Custom sound: 1",
+			"description": "Your own sound for a 1-frame window. Leave empty for the default pack.",
+			"default": "",
+			"control": {
+				"dialog": "open",
+				"filters": [
+					{
+						"files": [
+							"*.ogg",
+							"*.mp3",
+							"*.wav"
+						],
+						"description": "Audio files"
+					}
+				]
+			}
+		},
+		"sound-2": {
+			"type": "file",
+			"name": "Custom sound: 2",
+			"description": "Your own sound for a 2-frame window. Leave empty for the default pack.",
+			"default": "",
+			"control": {
+				"dialog": "open",
+				"filters": [
+					{
+						"files": [
+							"*.ogg",
+							"*.mp3",
+							"*.wav"
+						],
+						"description": "Audio files"
+					}
+				]
+			}
+		},
+		"sound-3": {
+			"type": "file",
+			"name": "Custom sound: 3",
+			"description": "Your own sound for a 3-frame window. Leave empty for the default pack.",
+			"default": "",
+			"control": {
+				"dialog": "open",
+				"filters": [
+					{
+						"files": [
+							"*.ogg",
+							"*.mp3",
+							"*.wav"
+						],
+						"description": "Audio files"
+					}
+				]
+			}
+		},
+		"sound-4": {
+			"type": "file",
+			"name": "Custom sound: 4",
+			"description": "Your own sound for a 4-frame window. Leave empty for the default pack.",
+			"default": "",
+			"control": {
+				"dialog": "open",
+				"filters": [
+					{
+						"files": [
+							"*.ogg",
+							"*.mp3",
+							"*.wav"
+						],
+						"description": "Audio files"
+					}
+				]
+			}
+		},
+		"sound-5": {
+			"type": "file",
+			"name": "Custom sound: 5",
+			"description": "Your own sound for a 5-frame window. Leave empty for the default pack.",
+			"default": "",
+			"control": {
+				"dialog": "open",
+				"filters": [
+					{
+						"files": [
+							"*.ogg",
+							"*.mp3",
+							"*.wav"
+						],
+						"description": "Audio files"
+					}
+				]
+			}
+		},
+		"sound-6": {
+			"type": "file",
+			"name": "Custom sound: 6",
+			"description": "Your own sound for a 6-frame window. Leave empty for the default pack.",
+			"default": "",
+			"control": {
+				"dialog": "open",
+				"filters": [
+					{
+						"files": [
+							"*.ogg",
+							"*.mp3",
+							"*.wav"
+						],
+						"description": "Audio files"
+					}
+				]
+			}
+		},
+		"sound-7": {
+			"type": "file",
+			"name": "Custom sound: 7",
+			"description": "Your own sound for a 7-frame window. Leave empty for the default pack.",
+			"default": "",
+			"control": {
+				"dialog": "open",
+				"filters": [
+					{
+						"files": [
+							"*.ogg",
+							"*.mp3",
+							"*.wav"
+						],
+						"description": "Audio files"
+					}
+				]
+			}
+		},
+		"sound-8": {
+			"type": "file",
+			"name": "Custom sound: 8",
+			"description": "Your own sound for a 8-frame window. Leave empty for the default pack.",
+			"default": "",
+			"control": {
+				"dialog": "open",
+				"filters": [
+					{
+						"files": [
+							"*.ogg",
+							"*.mp3",
+							"*.wav"
+						],
+						"description": "Audio files"
+					}
+				]
+			}
+		},
+		"sound-9": {
+			"type": "file",
+			"name": "Custom sound: 9",
+			"description": "Your own sound for a 9-frame window. Leave empty for the default pack.",
+			"default": "",
+			"control": {
+				"dialog": "open",
+				"filters": [
+					{
+						"files": [
+							"*.ogg",
+							"*.mp3",
+							"*.wav"
+						],
+						"description": "Audio files"
+					}
+				]
+			}
+		},
+		"sound-10": {
+			"type": "file",
+			"name": "Custom sound: 10",
+			"description": "Your own sound for a 10-frame window. Leave empty for the default pack.",
+			"default": "",
+			"control": {
+				"dialog": "open",
+				"filters": [
+					{
+						"files": [
+							"*.ogg",
+							"*.mp3",
+							"*.wav"
+						],
+						"description": "Audio files"
+					}
+				]
 			}
 		}
 	}
