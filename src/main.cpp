@@ -249,7 +249,7 @@ class $modify(FWCBase, GJBaseGameLayer) {
                 GJBaseGameLayer::handleButton(evs[i].down, 1, !evs[i].p2);
                 ++i;
             }
-            GJBaseGameLayer::processCommands(g.dt);
+            GJBaseGameLayer::processCommands(g.dt, false, true);
             if (pl->m_player1 && pl->m_player1->m_isDead) g.simDied = true;
             if (g.simDied || g.simDone) break;
         }
@@ -335,10 +335,10 @@ class $modify(FWCBase, GJBaseGameLayer) {
         }
     }
 
-    void processCommands(float dt) {
+    void processCommands(float dt, bool isHalfTick, bool isLastTick) {
         auto pl = PlayLayer::get();
-        if (g.simulating || !pl || static_cast<GJBaseGameLayer*>(pl) != this) {
-            GJBaseGameLayer::processCommands(dt);
+        if (g.simulating || isHalfTick || !pl || static_cast<GJBaseGameLayer*>(pl) != this) {
+            GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
             return;
         }
 
@@ -358,7 +358,7 @@ class $modify(FWCBase, GJBaseGameLayer) {
         }
 
         g.inStep = true;
-        GJBaseGameLayer::processCommands(dt);
+        GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
         g.inStep = false;
 
         if (!m_player1 || m_player1->m_isDead) return;
@@ -384,10 +384,10 @@ class $modify(FWCBase, GJBaseGameLayer) {
 };
 
 class $modify(FWCPlayLayer, PlayLayer) {
-    bool init(GJGameLevel* level, bool useReplay, bool dontCreateObjects) {
+    bool init(GJGameLevel* level, bool dontCreateObjects) {
         clearRun();
         g.counts = {};
-        if (!PlayLayer::init(level, useReplay, dontCreateObjects)) return false;
+        if (!PlayLayer::init(level, dontCreateObjects)) return false;
         buildUI(this);
         return true;
     }
