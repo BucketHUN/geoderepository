@@ -1,0 +1,80 @@
+{
+	"geode": "6.0.0",
+	"gd": {
+		"win": "2.2091"
+	},
+	"id": "blintoos.frame-window-counter",
+	"name": "Frame Window Counter",
+	"version": "v1.1.0",
+	"developer": "blintoos",
+	"description": "Level-analysis based frame window counter: shows how many frames (1-10) you had to click each jump without dying.",
+	"settings": {
+		"sound": {
+			"type": "bool",
+			"name": "Sound",
+			"description": "Play a beep every time a click is counted.",
+			"default": true
+		},
+		"markers": {
+			"type": "bool",
+			"name": "Click markers",
+			"description": "Show a ring with the frame window where you clicked.",
+			"default": true
+		},
+		"fps": {
+			"type": "int",
+			"name": "Frame rate (FPS)",
+			"description": "Windows are measured in frames of this frame rate (60 = one frame is 1/60 s).",
+			"default": 60,
+			"min": 30,
+			"max": 360
+		},
+		"side": {
+			"type": "string",
+			"name": "Side",
+			"description": "Which side of the screen the counter is shown on.",
+			"default": "Left",
+			"one-of": [
+				"Left",
+				"Right"
+			]
+		},
+		"reset-on-death": {
+			"type": "bool",
+			"name": "Reset on Death / Restart",
+			"description": "Clear the counters every attempt.",
+			"default": true
+		},
+		"scale": {
+			"type": "float",
+			"name": "Scale",
+			"default": 0.5,
+			"min": 0.2,
+			"max": 1.0,
+			"control": {
+				"slider": true
+			}
+		},
+		"opacity": {
+			"type": "int",
+			"name": "Opacity",
+			"default": 255,
+			"min": 20,
+			"max": 255,
+			"control": {
+				"slider": true
+			}
+		},
+		"row-spacing": {
+			"type": "float",
+			"name": "Row spacing",
+			"description": "Distance between the rows of the list (smaller = tighter).",
+			"default": 26.0,
+			"min": 18.0,
+			"max": 60.0,
+			"control": {
+				"slider": true
+			}
+		}
+	}
+}
