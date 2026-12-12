@@ -272,7 +272,10 @@ void playWindowSound(int w) {
     auto mod = Mod::get();
     float vol = static_cast<float>(mod->getSettingValue<double>("volume"));
     auto engine = FMODAudioEngine::get();
-    auto path = mod->getSettingValue<std::filesystem::path>(fmt::format("sound-{}", w));
+    std::filesystem::path path;
+    if (auto setting = std::static_pointer_cast<FileSettingV3>(mod->getSetting(fmt::format("sound-{}", w)))) {
+        path = setting->getValue();
+    }
     std::error_code ec;
     if (!path.empty() && std::filesystem::exists(path, ec)) {
         engine->playEffect(path.string(), 1.f, 0.f, vol);
