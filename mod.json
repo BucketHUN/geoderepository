@@ -5,7 +5,7 @@
 	},
 	"id": "blintoos.frame-window-counter",
 	"name": "Frame Window Counter",
-	"version": "v1.3.0",
+	"version": "v1.4.0",
 	"developer": "blintoos",
 	"description": "Frame window counter: for every jump shows how many frames (1-10) you have before you would die. Windows above 10 are not shown.",
 	"settings": {
