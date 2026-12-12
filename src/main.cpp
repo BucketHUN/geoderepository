@@ -85,7 +85,7 @@ void updateUI() {
     if (g.status) {
         bool dbg = Mod::get()->getSettingValue<bool>("debug");
         (void)dbg;
-        g.status->setString(fmt::format("btn {} inStep {} noDeath {} last {} tracked {}/{} step {}",
+        g.status->setString(fmt::format("v1.3 btn {} inStep {} noDeath {} last {} tracked {}/{} step {}",
             g.dbgBtn, g.dbgInStep, g.dbgNoDeath, g.dbgLastSteps, g.tracked, g.clicks, g.dbgHooks).c_str());
     }
 }
@@ -156,21 +156,10 @@ void showMarker(PlayLayer* pl, CCPoint pos, float v) {
     g.markers.push_back(node);
 }
 
-// ---- sounds: 10 = highest pitch ... 1 = deepest; custom file per number optional ----
+// ---- sound: one game sound, pitched from deep (1 frame) to high (10 frames) ----
 void playWindowSound(int w) {
-    auto mod = Mod::get();
-    float vol = static_cast<float>(mod->getSettingValue<double>("volume"));
-    auto engine = FMODAudioEngine::get();
-    std::string path;
-    if (auto setting = std::static_pointer_cast<FileSettingV3>(mod->getSetting(fmt::format("sound-{}", w)))) {
-        path = setting->getValue().string();
-    }
-    if (!path.empty()) {
-        engine->playEffect(path, 1.f, 0.f, vol);
-    } else {
-        // default pack: one game sound, pitched from deep (1) to high (10)
-        engine->playEffect("counter003.ogg", 0.55f + 0.11f * static_cast<float>(w - 1), 0.f, vol);
-    }
+    float vol = static_cast<float>(Mod::get()->getSettingValue<double>("volume"));
+    FMODAudioEngine::get()->playEffect("counter003.ogg", 0.55f + 0.11f * static_cast<float>(w - 1), 0.f, vol);
 }
 
 } // namespace
