@@ -18,7 +18,8 @@ using namespace geode::prelude;
 
 namespace {
 
-constexpr int MAX_WINDOW = 10; // bigger windows are not shown at all
+constexpr int MAX_WINDOW = 10;     // bigger windows are not shown at all
+constexpr int MEASURE_FRAMES = 30; // diagnostic: the test run looks this far ahead
 
 struct State {
     bool simulating = false;
@@ -33,6 +34,7 @@ struct State {
     CheckpointObject* pendCp = nullptr;
     CCPoint pendPos = {0, 0};
     int dbgBtn = 0, dbgInStep = 0, dbgNoDeath = 0, dbgLastSteps = -1, dbgHooks = 0;
+    float dbgLastFrames = -1.f;
     std::array<int, 8> counts{};
     CCNode* ui = nullptr;
     CCLabelBMFont* status = nullptr;
@@ -85,8 +87,8 @@ void updateUI() {
     if (g.status) {
         bool dbg = Mod::get()->getSettingValue<bool>("debug");
         (void)dbg;
-        g.status->setString(fmt::format("v1.3 btn {} inStep {} noDeath {} last {} tracked {}/{} step {}",
-            g.dbgBtn, g.dbgInStep, g.dbgNoDeath, g.dbgLastSteps, g.tracked, g.clicks, g.dbgHooks).c_str());
+        g.status->setString(fmt::format("v1.4 btn {} inStep {} noDeath {} last {:.2f}f tracked {}/{} step {}",
+            g.dbgBtn, g.dbgInStep, g.dbgNoDeath, g.dbgLastFrames, g.tracked, g.clicks, g.dbgHooks).c_str());
     }
 }
 
@@ -171,7 +173,7 @@ class $modify(FWCBase, GJBaseGameLayer) {
     // (the state right before the click); 0 = no death within MAX_WINDOW frames.
     // `live` is the current state, restored afterwards.
     int measureSteps(PlayLayer* pl, CheckpointObject* start, CheckpointObject* live) {
-        int maxSteps = static_cast<int>(std::ceil(MAX_WINDOW / framesPerStep())) + 1;
+        int maxSteps = static_cast<int>(std::ceil(MEASURE_FRAMES / framesPerStep())) + 1;
         int steps = 0;
         bool died = false;
 
@@ -240,6 +242,7 @@ class $modify(FWCBase, GJBaseGameLayer) {
                     live->release();
                     float v = static_cast<float>(steps) * framesPerStep();
                     g.dbgLastSteps = steps;
+                    g.dbgLastFrames = v;
                     if (steps == 0) g.dbgNoDeath++;
                     g.clicks++;
                     if (v > 0.f && v <= static_cast<float>(MAX_WINDOW)) {
