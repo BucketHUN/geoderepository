@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <chrono>
 #include <deque>
 #include <vector>
 
@@ -26,9 +27,12 @@ using namespace geode::prelude;
 
 namespace {
 
-constexpr int MAX_WINDOW = 10;       // lists never show more than this
-constexpr int RING_SIZE = 12;        // saved states (one per frame)
-constexpr int64_t TIMEOUT_STEPS = 150; // analyse a click at the latest after this many physics steps
+constexpr int MAX_WINDOW = 10;          // windows above this are not shown at all
+constexpr int RING_SIZE = 12;           // saved states (one per frame)
+constexpr int64_t TIMEOUT_STEPS = 150;  // a jump is judged at most this many steps after the click
+constexpr size_t MAX_JOBS = 250;        // clicks remembered per attempt
+constexpr int BUDGET_MS = 3000;         // max analysis time at the end of an attempt
+constexpr int BIG = 99;
 
 struct Ev {
     int64_t step;
@@ -36,13 +40,15 @@ struct Ev {
     bool p2;
 };
 
-struct Pending {
-    bool active = false;
-    int64_t step = 0;
+struct Job {
+    int64_t step = 0;           // step of the click
     CCPoint pos = {0, 0};
-    int eCap = 0;              // how many frames earlier the click may be moved
-    int64_t s0 = 0;            // step of the saved state we restart from
+    int eCap = 0;               // frames the click may be moved earlier
+    int64_t s0 = 0;             // step of the saved state we restart from
     CheckpointObject* ckpt = nullptr;
+    bool done = false;          // horizon known
+    int64_t H = 0;              // last step of the analysis
+    CCPoint endPos = {0, 0};    // live player position after step H
 };
 
 struct RingEntry {
@@ -55,21 +61,30 @@ struct State {
     bool simDied = false;
     bool simDone = false;
     bool inStep = false;
+    bool allowEnd = false;      // lets a deferred death / finish through
 
     int64_t counter = -1;
     float dt = 1.f / 240.f;
 
     std::vector<Ev> log;
     std::deque<RingEntry> ring;
-    Pending pending;
+    std::vector<Job> jobs;
 
     bool hasNext = false;
     int64_t nextStep = 0;
     CCPoint nextPos = {0, 0};
 
+    // deferred end of attempt (death / level complete)
+    int deferred = 0;           // 0 none, 1 death, 2 complete
+    PlayerObject* defPlayer = nullptr;
+    GameObject* defObj = nullptr;
+    CheckpointObject* defCp = nullptr;
+
     std::array<int, 7> counts{};
     CCNode* ui = nullptr;
-    std::array<CCLabelBMFont*, 7> labels{}; // count labels
+    CCLabelBMFont* status = nullptr;
+    std::array<CCLabelBMFont*, 7> labels{};
+    std::vector<CCNode*> markers;
 };
 
 State g;
@@ -110,8 +125,10 @@ void clearRun() {
         if (r.cp) r.cp->release();
     }
     g.ring.clear();
-    releaseCp(g.pending.ckpt);
-    g.pending = Pending{};
+    for (auto& j : g.jobs) releaseCp(j.ckpt);
+    g.jobs.clear();
+    releaseCp(g.defCp);
+    g.deferred = 0;
     g.hasNext = false;
     g.log.clear();
     g.counter = -1;
@@ -123,8 +140,13 @@ void updateUI() {
     }
 }
 
+void setStatus(std::string const& text) {
+    if (g.status) g.status->setString(text.c_str());
+}
+
 void buildUI(PlayLayer* pl) {
     g.ui = nullptr;
+    g.status = nullptr;
     g.labels = {};
     auto mod = Mod::get();
     float scale = static_cast<float>(mod->getSettingValue<double>("scale"));
@@ -166,10 +188,24 @@ void buildUI(PlayLayer* pl) {
         root->addChild(cnt);
         g.labels[i] = cnt;
     }
+    g.status = CCLabelBMFont::create("", "bigFont.fnt");
+    g.status->setScale(scale * 0.55f);
+    g.status->setColor({150, 150, 150});
+    g.status->setOpacity(opacity);
+    g.status->setAnchorPoint({right ? 1.f : 0.f, 0.5f});
+    g.status->setPosition({0.f, -rowH});
+    root->addChild(g.status);
     root->setPosition({right ? winSize.width - 6.f : 6.f, winSize.height / 2.f});
     pl->m_uiLayer->addChild(root, 100);
     g.ui = root;
     updateUI();
+}
+
+void clearMarkers() {
+    for (auto m : g.markers) {
+        if (m && m->getParent()) m->removeFromParent();
+    }
+    g.markers.clear();
 }
 
 void showMarker(PlayLayer* pl, CCPoint pos, int w) {
@@ -183,25 +219,21 @@ void showMarker(PlayLayer* pl, CCPoint pos, int w) {
                      ccc4f(col.r / 255.f, col.g / 255.f, col.b / 255.f, 1.f), 24);
     node->addChild(ring);
 
-    auto lbl = CCLabelBMFont::create(std::to_string(std::min(w, MAX_WINDOW)).c_str(), "bigFont.fnt");
+    auto lbl = CCLabelBMFont::create(std::to_string(w).c_str(), "bigFont.fnt");
     lbl->setScale(0.35f);
     lbl->setColor(col);
     lbl->setPosition({0, 24});
     node->addChild(lbl);
 
-    node->runAction(CCSequence::create(CCDelayTime::create(1.f), CCRemoveSelf::create(), nullptr));
     pl->m_objectLayer->addChild(node, 1000);
+    g.markers.push_back(node);
 }
 
-// Picks the saved state we restart the analysis from for a click at `step`.
-void startPending(PlayLayer* pl, int64_t step, CCPoint pos) {
-    releaseCp(g.pending.ckpt);
-    g.pending = Pending{};
+// Remembers a click: picks the saved state we restart the analysis from.
+void startJob(int64_t step, CCPoint pos) {
     if (g.ring.empty()) return;
-
     int spf = stepsPerFrame();
 
-    // previous input before this click: the click cannot be moved earlier than that
     int64_t prev = -1;
     for (auto const& e : g.log) {
         if (e.step < step) prev = std::max(prev, e.step);
@@ -215,30 +247,79 @@ void startPending(PlayLayer* pl, int64_t step, CCPoint pos) {
         if (r.step <= target) pick = &r;
     }
     if (!pick) {
-        // oldest state is newer than we wanted: use it and shrink the early range
         pick = &g.ring.front();
         if (pick->step > step) return;
-        eCap = static_cast<int>((step - pick->step) / spf);
-        eCap = std::clamp(eCap, 0, MAX_WINDOW - 1);
+        eCap = std::clamp(static_cast<int>((step - pick->step) / spf), 0, MAX_WINDOW - 1);
     }
     pick->cp->retain();
-    g.pending.active = true;
-    g.pending.step = step;
-    g.pending.pos = pos;
-    g.pending.eCap = eCap;
-    g.pending.s0 = pick->step;
-    g.pending.ckpt = pick->cp;
+    Job j;
+    j.step = step;
+    j.pos = pos;
+    j.eCap = eCap;
+    j.s0 = pick->step;
+    j.ckpt = pick->cp;
+    g.jobs.push_back(j);
+    if (g.jobs.size() > MAX_JOBS) {
+        releaseCp(g.jobs.front().ckpt);
+        g.jobs.erase(g.jobs.begin());
+    }
 }
 
 } // namespace
+
+// ---- sounds: 10 = highest pitch ... 1 = deepest; custom file per number optional ----
+void playWindowSound(int w) {
+    auto mod = Mod::get();
+    float vol = static_cast<float>(mod->getSettingValue<double>("volume"));
+    auto engine = FMODAudioEngine::get();
+    auto path = mod->getSettingValue<std::filesystem::path>(fmt::format("sound-{}", w));
+    std::error_code ec;
+    if (!path.empty() && std::filesystem::exists(path, ec)) {
+        engine->playEffect(path.string(), 1.f, 0.f, vol);
+    } else {
+        // default pack: one game sound, pitched from deep (1) to high (10)
+        engine->playEffect("counter003.ogg", 0.55f + 0.11f * static_cast<float>(w - 1), 0.f, vol);
+    }
+}
+
+// plays the sounds of the analysed jumps one after another
+class FWCSoundQueue : public CCNode {
+public:
+    std::vector<int> q;
+    size_t i = 0;
+    float t = 1.f;
+
+    static FWCSoundQueue* create(std::vector<int> list) {
+        auto n = new FWCSoundQueue();
+        if (n && n->init()) {
+            n->q = std::move(list);
+            n->autorelease();
+            n->scheduleUpdate();
+            return n;
+        }
+        delete n;
+        return nullptr;
+    }
+
+    void update(float dt) override {
+        t += dt;
+        if (t < 0.09f) return;
+        t = 0.f;
+        if (i >= q.size()) {
+            this->removeFromParent();
+            return;
+        }
+        playWindowSound(q[i++]);
+    }
+};
 
 // ---------------------------------------------------------------------------
 
 class $modify(FWCBase, GJBaseGameLayer) {
     // Re-simulates from `start` (state at step s0) up to step H with the given inputs.
-    // Returns true when the player survives.
+    // Returns true when the player survives; endOut = player position after step H.
     bool runSim(PlayLayer* pl, CheckpointObject* start, int64_t s0, int64_t H,
-                std::vector<Ev> const& evs) {
+                std::vector<Ev> const& evs, CCPoint* endOut) {
         g.simulating = true;
         g.simDied = false;
         g.simDone = false;
@@ -254,69 +335,94 @@ class $modify(FWCBase, GJBaseGameLayer) {
             if (g.simDied || g.simDone) break;
         }
         g.simulating = false;
+        if (endOut && pl->m_player1) *endOut = pl->m_player1->getPosition();
         return !g.simDied;
     }
 
-    void analyze(PlayLayer* pl, int64_t H) {
-        Pending P = g.pending;
-        if (!P.active || !P.ckpt) return;
-
-        CheckpointObject* live = pl->createCheckpoint();
-        if (!live) return;
-        live->retain();
-
+    // returns 1..10 (window), BIG (more than 10) or -1 (simulation did not match reality)
+    int analyzeJob(PlayLayer* pl, Job const& P) {
         int spf = stepsPerFrame();
-
         std::vector<Ev> base;
         for (auto const& e : g.log) {
-            if (e.step >= P.s0 && e.step <= H) base.push_back(e);
+            if (e.step >= P.s0 && e.step <= P.H) base.push_back(e);
         }
         int pi = -1, ri = -1;
         for (size_t i = 0; i < base.size(); i++) {
             if (pi < 0 && base[i].down && !base[i].p2 && base[i].step == P.step) pi = static_cast<int>(i);
             else if (pi >= 0 && ri < 0 && !base[i].down && !base[i].p2 && base[i].step >= P.step) ri = static_cast<int>(i);
         }
+        if (pi < 0) return -1;
 
-        int window = -1;
-        if (pi >= 0) {
-            auto test = [&](int64_t shift) {
-                auto evs = base;
-                evs[pi].step += shift;
-                if (ri >= 0) evs[ri].step += shift;
-                std::stable_sort(evs.begin(), evs.end(),
-                                 [](Ev const& a, Ev const& b) { return a.step < b.step; });
-                return this->runSim(pl, P.ckpt, P.s0, H, evs);
-            };
+        CCPoint endPos;
+        auto test = [&](int64_t shift) {
+            auto evs = base;
+            evs[pi].step += shift;
+            if (ri >= 0) evs[ri].step += shift;
+            std::stable_sort(evs.begin(), evs.end(),
+                             [](Ev const& a, Ev const& b) { return a.step < b.step; });
+            return this->runSim(pl, P.ckpt, P.s0, P.H, evs, &endPos);
+        };
 
-            // sanity check: the unchanged replay must survive, otherwise the
-            // simulation does not match reality and the sample is thrown away
-            if (test(0)) {
-                int E = 0, L = 0;
-                for (int e = 1; e <= P.eCap && E < MAX_WINDOW; e++) {
-                    if (test(-static_cast<int64_t>(e) * spf)) E++;
-                    else break;
-                }
-                for (int l = 1; l < MAX_WINDOW && E + L + 1 < MAX_WINDOW; l++) {
-                    int64_t sh = static_cast<int64_t>(l) * spf;
-                    if (P.step + sh >= H) break; // can't click after the next click
-                    if (test(sh)) L++;
-                    else break;
-                }
-                window = std::min(MAX_WINDOW, 1 + E + L);
-            }
+        // the unchanged replay must survive AND end where the real attempt was
+        if (!test(0)) return -1;
+        if (std::abs(endPos.x - P.endPos.x) > 0.5f || std::abs(endPos.y - P.endPos.y) > 0.5f) return -1;
+
+        int Lmax = 0;
+        while (Lmax < MAX_WINDOW && P.step + static_cast<int64_t>(Lmax + 1) * spf < P.H) Lmax++;
+
+        // quick exit for wide windows: both extremes survive
+        if (P.eCap + Lmax + 1 > MAX_WINDOW) {
+            bool eOk = P.eCap == 0 || test(-static_cast<int64_t>(P.eCap) * spf);
+            bool lOk = Lmax == 0 || test(static_cast<int64_t>(Lmax) * spf);
+            if (eOk && lOk) return BIG;
         }
 
-        pl->loadFromCheckpoint(live);
-        live->release();
-        g.simulating = false;
+        int E = 0, L = 0;
+        for (int e = 1; e <= P.eCap; e++) {
+            if (test(-static_cast<int64_t>(e) * spf)) E++;
+            else break;
+        }
+        for (int l = 1; l <= Lmax; l++) {
+            if (E + L + 1 > MAX_WINDOW) break;
+            if (test(static_cast<int64_t>(l) * spf)) L++;
+            else break;
+        }
+        int w = 1 + E + L;
+        return w > MAX_WINDOW ? BIG : w;
+    }
 
-        if (window > 0) {
-            g.counts[bucketOf(window)]++;
-            updateUI();
-            if (Mod::get()->getSettingValue<bool>("markers")) showMarker(pl, P.pos, window);
-            if (Mod::get()->getSettingValue<bool>("sound")) {
-                FMODAudioEngine::get()->playEffect("counter003.ogg");
+    // Runs at the end of an attempt (death / finish), outside any collision code.
+    void analyzeAll(PlayLayer* pl) {
+        auto t0 = std::chrono::steady_clock::now();
+        clearMarkers();
+        if (Mod::get()->getSettingValue<bool>("reset-on-death")) g.counts = {};
+
+        int analysed = 0, skipped = 0, total = 0;
+        std::vector<int> played;
+        for (int i = static_cast<int>(g.jobs.size()) - 1; i >= 0; i--) {
+            auto& j = g.jobs[i];
+            if (!j.done) continue; // last click of the attempt: no outcome to judge
+            total++;
+            auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                          std::chrono::steady_clock::now() - t0).count();
+            if (ms > BUDGET_MS) continue;
+            int w = this->analyzeJob(pl, j);
+            if (w < 0) {
+                skipped++;
+            } else {
+                analysed++;
+                if (w <= MAX_WINDOW) {
+                    g.counts[bucketOf(w)]++;
+                    played.push_back(w);
+                    if (Mod::get()->getSettingValue<bool>("markers")) showMarker(pl, j.pos, w);
+                }
             }
+        }
+        updateUI();
+        setStatus(fmt::format("analyzed {}/{}", analysed, total));
+        if (!played.empty() && Mod::get()->getSettingValue<bool>("sound")) {
+            std::reverse(played.begin(), played.end()); // chronological order
+            if (auto sq = FWCSoundQueue::create(played)) pl->addChild(sq);
         }
     }
 
@@ -342,11 +448,12 @@ class $modify(FWCBase, GJBaseGameLayer) {
             return;
         }
 
+        bool enabled = Mod::get()->getSettingValue<bool>("analysis");
         g.dt = dt;
         g.counter++;
 
         // one saved state per frame
-        if (m_player1 && !m_player1->m_isDead && g.counter % stepsPerFrame() == 0) {
+        if (enabled && m_player1 && !m_player1->m_isDead && g.counter % stepsPerFrame() == 0) {
             if (auto cp = pl->createCheckpoint()) {
                 cp->retain();
                 g.ring.push_back({g.counter, cp});
@@ -361,22 +468,46 @@ class $modify(FWCBase, GJBaseGameLayer) {
         GJBaseGameLayer::processCommands(dt, isHalfTick, isLastTick);
         g.inStep = false;
 
-        if (!m_player1 || m_player1->m_isDead) return;
+        if (!enabled || !m_player1) return;
 
-        bool timeout = g.pending.active && (g.counter - g.pending.step >= TIMEOUT_STEPS);
-        if (g.pending.active && (g.hasNext || timeout)) {
-            this->analyze(pl, g.counter);
-            releaseCp(g.pending.ckpt);
-            g.pending = Pending{};
+        // the attempt ended this step: analyse now, then let the death / finish happen
+        if (g.deferred != 0) {
+            int kind = g.deferred;
+            auto player = g.defPlayer;
+            auto obj = g.defObj;
+            g.deferred = 0;
+            this->analyzeAll(pl);
+            if (g.defCp) pl->loadFromCheckpoint(g.defCp);
+            releaseCp(g.defCp);
+            g.allowEnd = true;
+            if (kind == 1) pl->destroyPlayer(player, obj);
+            else pl->levelComplete();
+            g.allowEnd = false;
+            return;
         }
-        if (g.hasNext) {
-            startPending(pl, g.nextStep, g.nextPos);
+        if (m_player1->m_isDead) return;
+
+        // a click was processed in this step: close the previous job, open a new one
+        if (g.hasNext && g.nextStep <= g.counter) {
+            if (!g.jobs.empty() && !g.jobs.back().done) {
+                auto& j = g.jobs.back();
+                j.done = true;
+                j.H = g.counter;
+                j.endPos = m_player1->getPosition();
+            }
+            startJob(g.nextStep, g.nextPos);
             g.hasNext = false;
+        } else if (!g.jobs.empty() && !g.jobs.back().done &&
+                   g.counter - g.jobs.back().step >= TIMEOUT_STEPS) {
+            auto& j = g.jobs.back();
+            j.done = true;
+            j.H = g.counter;
+            j.endPos = m_player1->getPosition();
         }
 
         // drop log entries nobody needs any more
         int64_t lo = g.ring.empty() ? g.counter : g.ring.front().step;
-        if (g.pending.active) lo = std::min(lo, g.pending.s0);
+        if (!g.jobs.empty()) lo = std::min(lo, g.jobs.front().s0);
         g.log.erase(std::remove_if(g.log.begin(), g.log.end(),
                                    [lo](Ev const& e) { return e.step < lo; }),
                     g.log.end());
@@ -386,6 +517,7 @@ class $modify(FWCBase, GJBaseGameLayer) {
 class $modify(FWCPlayLayer, PlayLayer) {
     bool init(GJGameLevel* level, bool dontCreateObjects) {
         clearRun();
+        g.markers.clear();
         g.counts = {};
         if (!PlayLayer::init(level, dontCreateObjects)) return false;
         buildUI(this);
@@ -394,7 +526,9 @@ class $modify(FWCPlayLayer, PlayLayer) {
 
     void onQuit() {
         clearRun();
+        g.markers.clear();
         g.ui = nullptr;
+        g.status = nullptr;
         g.labels = {};
         PlayLayer::onQuit();
     }
@@ -403,10 +537,7 @@ class $modify(FWCPlayLayer, PlayLayer) {
         PlayLayer::resetLevel();
         if (g.simulating) return;
         clearRun();
-        if (Mod::get()->getSettingValue<bool>("reset-on-death")) {
-            g.counts = {};
-            updateUI();
-        }
+        // the numbers of the finished attempt stay visible until the next one ends
     }
 
     void destroyPlayer(PlayerObject* player, GameObject* obj) {
@@ -414,15 +545,32 @@ class $modify(FWCPlayLayer, PlayLayer) {
             g.simDied = true; // the simulated attempt died: swallow the death
             return;
         }
-        releaseCp(g.pending.ckpt);
-        g.pending = Pending{};
-        g.hasNext = false;
+        if (!g.allowEnd && Mod::get()->getSettingValue<bool>("analysis") && !g.jobs.empty()) {
+            if (g.deferred == 0) {
+                g.deferred = 1;
+                g.defPlayer = player;
+                g.defObj = obj;
+                releaseCp(g.defCp);
+                g.defCp = this->createCheckpoint();
+                if (g.defCp) g.defCp->retain();
+            }
+            return; // the death is carried out after the analysis (end of this step)
+        }
         PlayLayer::destroyPlayer(player, obj);
     }
 
     void levelComplete() {
         if (g.simulating) {
             g.simDone = true;
+            return;
+        }
+        if (!g.allowEnd && Mod::get()->getSettingValue<bool>("analysis") && !g.jobs.empty()) {
+            if (g.deferred == 0) {
+                g.deferred = 2;
+                releaseCp(g.defCp);
+                g.defCp = this->createCheckpoint();
+                if (g.defCp) g.defCp->retain();
+            }
             return;
         }
         PlayLayer::levelComplete();
