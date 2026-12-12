@@ -7,7 +7,7 @@
 	"name": "Frame Window Counter",
 	"version": "v1.1.0",
 	"developer": "blintoos",
-	"description": "Frame window counter: for every jump shows how many frames (1-10) you could have clicked without dying. Analyzed when the attempt ends.",
+	"description": "Frame window counter: for every jump shows how many frames (1-10) you have before you would die. Windows above 10 are not shown.",
 	"settings": {
 		"sound": {
 			"type": "bool",
@@ -18,7 +18,7 @@
 		"markers": {
 			"type": "bool",
 			"name": "Click markers",
-			"description": "Show a ring with the frame window where you clicked.",
+			"description": "Show a circle with the frame window at the place of the click.",
 			"default": true
 		},
 		"fps": {
@@ -42,7 +42,7 @@
 		"reset-on-death": {
 			"type": "bool",
 			"name": "Reset on Death / Restart",
-			"description": "Start the counters from zero for every attempt (otherwise they add up over attempts).",
+			"description": "Start the counters from zero for every attempt (otherwise they add up).",
 			"default": true
 		},
 		"scale": {
@@ -69,7 +69,7 @@
 			"type": "float",
 			"name": "Row spacing",
 			"description": "Distance between the rows of the list (smaller = tighter).",
-			"default": 26.0,
+			"default": 24.0,
 			"min": 18.0,
 			"max": 60.0,
 			"control": {
@@ -79,7 +79,7 @@
 		"analysis": {
 			"type": "bool",
 			"name": "Analyze jumps",
-			"description": "Analyze the jumps when the attempt ends (death / finish). The game pauses for a moment then. Turn off to disable the mod's work completely.",
+			"description": "Measure the jumps. Turn off to disable the mod's work completely.",
 			"default": true
 		},
 		"volume": {
@@ -281,6 +281,12 @@
 					}
 				]
 			}
+		},
+		"debug": {
+			"type": "bool",
+			"name": "Show debug info",
+			"description": "Shows 'tracked X/Y' under the list (measured clicks / all clicks).",
+			"default": false
 		}
 	}
 }
